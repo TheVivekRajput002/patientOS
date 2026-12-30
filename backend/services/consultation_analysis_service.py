@@ -92,25 +92,64 @@ class ConsultationAnalysisService:
         processing_time_ms = round((datetime.now() - start_time).total_seconds() * 1000, 2)
         consultation_id = f"con_{uuid.uuid4().hex[:10]}"
 
+        symptoms_parsed = [SymptomItem(**s) for s in analysis_data.get("symptoms", [])]
+        diagnoses_parsed = [DiagnosisItem(**d) for d in analysis_data.get("diagnoses", [])]
+        medications_parsed = [MedicationItem(**m) for m in analysis_data.get("medications", [])]
+        follow_up_parsed = FollowUp(**analysis_data.get("follow_up", {}))
+        patient_summary = analysis_data.get("patient_summary") or self._build_patient_summary(
+            symptoms=symptoms_parsed,
+            diagnoses=diagnoses_parsed,
+            medications=medications_parsed,
+            follow_up=follow_up_parsed,
+        )
+
         return ConsultationAnalysisResponse(
             success=True,
             consultation_id=consultation_id,
             patient_id=patient_id,
+            status="draft",
             audio_filename=audio_filename,
             audio_duration_seconds=audio_duration_seconds,
             raw_transcript=transcript_text,
             patient_details=PatientDetails(**analysis_data.get("patient_details", {})),
             chief_complaints=analysis_data.get("chief_complaints", []),
-            symptoms=[SymptomItem(**s) for s in analysis_data.get("symptoms", [])],
-            diagnoses=[DiagnosisItem(**d) for d in analysis_data.get("diagnoses", [])],
-            medications=[MedicationItem(**m) for m in analysis_data.get("medications", [])],
-            follow_up=FollowUp(**analysis_data.get("follow_up", {})),
+            symptoms=symptoms_parsed,
+            diagnoses=diagnoses_parsed,
+            medications=medications_parsed,
+            follow_up=follow_up_parsed,
             clinical_notes=analysis_data.get("clinical_notes", ""),
             summary=analysis_data.get("summary", ""),
+            patient_summary=patient_summary,
             uncertainties=analysis_data.get("uncertainties", []),
             completeness_prompts=[CompletenessPrompt(**cp) for cp in analysis_data.get("completeness_prompts", [])],
             processing_time_ms=processing_time_ms
         )
+
+    def _build_patient_summary(
+        self,
+        symptoms: List[SymptomItem],
+        diagnoses: List[DiagnosisItem],
+        medications: List[MedicationItem],
+        follow_up: FollowUp,
+    ) -> str:
+        """Build a simplified, understandable Patient View summary from structured extraction."""
+        parts = []
+        if symptoms:
+            parts.append("During this visit, you discussed: " + ", ".join(s.name.lower() for s in symptoms[:5]) + ".")
+        if diagnoses:
+            parts.append("Your doctor noted: " + ", ".join(d.name for d in diagnoses[:3]) + ".")
+        if medications:
+            med_desc = ", ".join(
+                f"{m.name}" + (f" ({m.dosage})" if m.dosage else "")
+                for m in medications[:5]
+            )
+            parts.append(f"Suggested medicines: {med_desc}. Please take them as directed by your doctor.")
+        if follow_up and follow_up.duration:
+            reason_txt = f" ({follow_up.reason})" if follow_up.reason else ""
+            parts.append(f"Next check-up: in about {follow_up.duration}{reason_txt}.")
+        if not parts:
+            return "Your consultation notes have been recorded. Please contact your doctor if you have questions."
+        return " ".join(parts)
 
     def _get_extraction_prompt(self, transcript_text: str) -> str:
         return f"""You are PatientOS Clinical AI Copilot. Analyze the following doctor-patient consultation transcript and extract structured clinical information.
@@ -191,11 +230,10 @@ JSON Schema Required:
         if not self.groq_api_key or not HAS_GROQ:
             return None
         candidate_models = [
+            "qwen/qwen3.8-27b",
             "groq/compound",
             "groq/compound-mini",
-            "qwen/qwen3.6-27b",
             "llama-3.3-70b-versatile",
-            "llama3-70b-8192"
         ]
         try:
             client = groq.Groq(api_key=self.groq_api_key)

@@ -327,3 +327,18 @@ AI coding agents and developers must follow these rules:
 | `structure.md` | Source-code locations and organization |
 
 **End of Frontend Documentation**
+
+---
+
+## 13. Design System Implementation (`design-references/`)
+
+The frontend UI implements all 6 mobile reference screens from `design-references/`:
+- **Color Tokens (`app/globals.css`)**: `#F5F6FA` background, `#FFFFFF` rounded-3xl elevated cards, `#191B23` ink anchor (floating bottom nav, active buttons, dark session hero card, user chat bubbles), `#2563EB` / `#004AC6` primary blue, `#F3F3FE` / `#EDEDF9` soft tint surfaces, and semantic status pills (`#E6F7EE`/`#0E5A36` Approved/Normalized, `#FEF6D8`/`#6E4B00` Review Flag, `#E8F1FF`/`#003EA8` AI Draft/Recording, `#FFDAD6`/`#93000A` Value Flagged).
+- **Floating Bottom Navigation (`BottomNav.jsx`)**: Dark `#191B23` pill dock with white active icon circle + floating `#2563EB` `+` FAB button opening `Upload Report`.
+- **6 Screens Mapped**:
+  1. `patientos_home_mobile` → `HomeView.jsx` (greeting header, search pill, filter chips, Consults/Awaiting metric cards, patient cards).
+  2. `ai_consultation_mobile` → `RecordingCard.jsx` (dark session timer + pill waveform bars + Live Transcript card + `Generate Draft` pill).
+  3. `patient_record_draft_mobile` → `PatientHistoryView.jsx` (`Clinical View` / `Patient View` segmented switcher, AI Draft card, History timeline cards).
+  4. `report_upload_ocr_mobile` → `OcrModule.jsx` (dashed upload card, `Choose File` pill, Normalized metric cards with OCR alias mapping & inline edit).
+  5. `health_analytics_ai_mobile` → `AnalyticsView.jsx` (metric filter pills, SVG trend line chart with amber flagged dot, embedded Patient AI Assistant card with citation chips).
+  6. `preferences_mobile` → `SettingsView.jsx` (profile header, Language & Region card, blue toggle switches for TTS/Push/Email/SMS, recent alerts).

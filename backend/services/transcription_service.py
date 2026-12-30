@@ -221,22 +221,13 @@ class TranscriptionService:
             except Exception as e:
                 logger.warning(f"SpeechRecognition processing fallback failed: {e}")
 
-        # 5. Smart Default Sample Clinical Consultation Transcript
-        # Used when audio is completely silent or in demo environment without STT recognition
-        logger.info("Using high-fidelity clinical demo transcript fallback.")
-        sample_transcript = (
-            "Doctor: Good morning, Mrs. Sharma. How are you feeling today?\n"
-            "Patient: Good morning doctor. I have been feeling extremely exhausted and fatigued for the past two weeks. "
-            "I also get mild dizziness when I stand up quickly, and occasional headaches.\n"
-            "Doctor: I see. Have you noticed any breathlessness or pale skin?\n"
-            "Patient: Yes, climbing stairs makes me out of breath easily.\n"
-            "Doctor: Based on your symptoms and recent lab reports showing Hemoglobin at 9.2 g/dL, you have Iron Deficiency Anemia. "
-            "I am prescribing Ferrous Sulfate 200mg twice daily with meal, and Vitamin C 500mg once daily to improve iron absorption for 30 days. "
-            "Please drink plenty of water and avoid taking calcium supplements together with iron.\n"
-            "Patient: Understood doctor.\n"
-            "Doctor: I want to see you back in 2 weeks for a follow-up consultation and a repeat Complete Blood Count (CBC) test to monitor your hemoglobin levels."
+        # 5. Return empty string so API reports real error instead of fake hardcoded demo data
+        logger.warning(
+            "No STT provider could transcribe the audio. "
+            "Configure a free GROQ_API_KEY (https://console.groq.com/keys) in backend/.env "
+            "or ensure SpeechRecognition + imageio-ffmpeg can decode audible speech."
         )
-        return sample_transcript, duration_seconds
+        return "", duration_seconds
 
 
 # Global singleton instance

@@ -257,10 +257,23 @@ export default function StructuredDraft({ draftData, isApproved, onEditCard }) {
           </div>
         </div>
 
+        {/* Patient-Friendly Summary (Dual View Preview) */}
+        <div className="bg-emerald-50/70 rounded-xl p-4 border border-emerald-200 shadow-soft">
+          <div className="flex items-center space-x-2 text-emerald-800 mb-2">
+            <span className="material-symbols-outlined text-base text-emerald-600">volunteer_activism</span>
+            <span className="text-xs font-bold uppercase tracking-wider">
+              Patient-Friendly Summary (Patient View)
+            </span>
+          </div>
+          <p className="text-xs text-emerald-950 leading-relaxed">
+            {draftData?.patient_summary || 'A simplified patient-friendly explanation will be generated alongside the clinical draft.'}
+          </p>
+        </div>
+
         {/* Documentation Completeness Check (PRD Section 15) */}
         <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-3.5 shadow-soft space-y-1.5">
           <div className="flex items-center space-x-1.5 text-amber-800">
-            <span class="material-symbols-outlined text-base text-amber-600">fact_check</span>
+            <span className="material-symbols-outlined text-base text-amber-600">fact_check</span>
             <span className="text-xs font-bold uppercase tracking-wider">
               Documentation Completeness Check
             </span>

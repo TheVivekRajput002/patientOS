@@ -54,10 +54,19 @@ class TranscribeTextRequest(BaseModel):
     patient_id: Optional[str] = Field(None, description="Optional associated Patient ID")
 
 
+class ApproveConsultationRequest(BaseModel):
+    patient_id: str = Field(..., description="Target patient ID for approval")
+    clinical_notes: Optional[str] = Field(None, description="Doctor-edited SOAP clinical notes")
+    summary: Optional[str] = Field(None, description="Doctor-edited clinical summary")
+    patient_summary: Optional[str] = Field(None, description="Simplified patient-friendly summary")
+    structured_data: Optional[dict] = Field(None, description="Optional doctor-edited structured payload")
+
+
 class ConsultationAnalysisResponse(BaseModel):
     success: bool = Field(..., description="Status of transcription and analysis request")
     consultation_id: Optional[str] = Field(None, description="Unique consultation identifier")
     patient_id: Optional[str] = Field(None, description="Associated patient identifier")
+    status: str = Field(default="draft", description="Lifecycle status: pending | processing | awaiting_review | draft | approved | failed")
     audio_filename: Optional[str] = Field(None, description="Original uploaded audio filename if applicable")
     audio_duration_seconds: Optional[float] = Field(None, description="Duration of consultation audio in seconds")
     raw_transcript: str = Field(..., description="Full text transcript of consultation")
@@ -68,7 +77,8 @@ class ConsultationAnalysisResponse(BaseModel):
     medications: List[MedicationItem] = Field(default_factory=list, description="Prescribed medications")
     follow_up: FollowUp = Field(default_factory=FollowUp, description="Follow-up instructions")
     clinical_notes: str = Field("", description="Comprehensive SOAP-formatted clinical notes")
-    summary: str = Field("", description="Concise 2-3 sentence consultation summary")
+    summary: str = Field("", description="Concise 2-3 sentence clinical consultation summary (Doctor View)")
+    patient_summary: str = Field("", description="Simplified, understandable consultation summary (Patient View)")
     uncertainties: List[str] = Field(default_factory=list, description="Unclear or ambiguous items")
     completeness_prompts: List[CompletenessPrompt] = Field(
         default_factory=list,

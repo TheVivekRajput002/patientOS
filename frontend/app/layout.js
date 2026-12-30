@@ -1,4 +1,5 @@
 import "./globals.css";
+import ExtensionErrorGuard from "@/components/ExtensionErrorGuard";
 
 export const metadata = {
   title: "PatientOS — AI Consultation Copilot",
@@ -20,7 +21,10 @@ export default function RootLayout({ children }) {
           rel="stylesheet"
         />
       </head>
-      <body className="min-h-full bg-slate-100 text-slate-900 font-sans antialiased">{children}</body>
+      <body className="min-h-full bg-slate-100 text-slate-900 font-sans antialiased">
+        <ExtensionErrorGuard />
+        {children}
+      </body>
     </html>
   );
 }
