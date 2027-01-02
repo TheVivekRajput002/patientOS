@@ -70,6 +70,61 @@ def consultation_health():
     }
 
 
+@router.post("/stt")
+async def transcribe_audio_only(
+    file: UploadFile = File(...),
+    patient_id: Optional[str] = Form(None, description="Target associated Patient ID"),
+    user: RequestUser = Depends(get_current_user),
+):
+    """
+    Speech-to-text only endpoint. Transcribes consultation audio and returns the raw transcript
+    so the clinician can review/edit typos or translation errors before running clinical AI extraction.
+    Does not save a draft.
+    """
+    if user.role != "doctor":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only doctors can record or transcribe consultations."
+        )
+    if patient_id:
+        ensure_patient_access(user, patient_id)
+    if not file.filename:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded audio file must have a valid filename."
+        )
+
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded audio file is empty."
+        )
+
+    mime_type = file.content_type or "audio/wav"
+    filename = file.filename
+    logger.info(f"STT-only audio upload: {filename} ({len(audio_bytes)} bytes, mime: {mime_type})")
+
+    transcript_text, duration_seconds = transcription_service.transcribe(
+        audio_bytes=audio_bytes,
+        filename=filename,
+        mime_type=mime_type
+    )
+    if not transcript_text:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="No clear speech detected in the recording. Please check that your microphone is unmuted and try again."
+        )
+
+    return {
+        "success": True,
+        "patient_id": patient_id,
+        "raw_transcript": transcript_text,
+        "audio_filename": filename,
+        "audio_duration_seconds": duration_seconds,
+    }
+
+
 @router.post("/transcribe", response_model=ConsultationAnalysisResponse)
 async def transcribe_and_analyze_consultation_audio(
     file: UploadFile = File(...),
@@ -116,7 +171,7 @@ async def transcribe_and_analyze_consultation_audio(
         if not transcript_text:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Failed to extract audio transcript from uploaded recording."
+                detail="No clear speech detected in the recording. Please check that your microphone is unmuted and try again."
             )
 
         # Step 2: Perform AI Clinical Structuring & Analysis

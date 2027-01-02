@@ -14,6 +14,7 @@ from routers import (
     patients,
     preferences,
     reports,
+    whatsapp,
 )
 
 init_db()
@@ -42,6 +43,7 @@ app.include_router(analytics.router)
 app.include_router(assistant.router)
 app.include_router(preferences.router)
 app.include_router(notifications.router)
+app.include_router(whatsapp.router)
 
 
 @app.get("/")
@@ -63,5 +65,9 @@ def read_root():
             "assistant": "/api/assistant/{patient_id}/ask",
             "preferences": "/api/preferences",
             "notifications": "/api/notifications",
+            "whatsapp_status": "/api/whatsapp/status",
+            "whatsapp_webhook": "/api/whatsapp/webhook",
+            "whatsapp_simulate": "/api/whatsapp/simulate",
+            "whatsapp_share_link": "/api/whatsapp/{patient_id}/share-link",
         },
     }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { Users } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
 
 export default function PatientsView({ role = 'doctor', activePatientId, onSelectPatient }) {
@@ -71,7 +72,7 @@ export default function PatientsView({ role = 'doctor', activePatientId, onSelec
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-            <span className="material-symbols-outlined text-base text-blue-600">group</span>
+            <Users className="w-4 h-4 text-blue-600" />
             <span>{role === 'patient' ? 'My Linked Profile' : 'Patient Directory'}</span>
           </h2>
           <p className="text-[11px] text-slate-500">Select a patient to enter their scoped workspace</p>
@@ -99,7 +100,7 @@ export default function PatientsView({ role = 'doctor', activePatientId, onSelec
 
       {/* Doctor Create Form */}
       {showCreate && role === 'doctor' && (
-        <form onSubmit={handleCreate} className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5 shadow-soft">
+        <form onSubmit={handleCreate} className="card-elevated p-4 space-y-3 max-w-2xl">
           <input
             type="text"
             required
@@ -186,8 +187,8 @@ export default function PatientsView({ role = 'doctor', activePatientId, onSelec
         </form>
       )}
 
-      {/* List */}
-      <div className="space-y-2">
+      {/* List — responsive 1 / 2 / 3 column grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
         {patients.map((p) => {
           const isActive = p.id === activePatientId;
           return (

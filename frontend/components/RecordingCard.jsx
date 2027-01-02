@@ -1,24 +1,26 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { API_BASE_URL, apiRequest } from '@/lib/api';
+import { Mic, Square, Loader2, FileUp, Sparkles, RotateCcw } from 'lucide-react';
+import { API_BASE_URL, apiRequest, getAuthHeaders } from '@/lib/api';
 
-const WAVEFORM_HEIGHTS = [16, 28, 38, 22, 34, 44, 18, 32, 40, 26, 14, 14];
+const MINI_BARS = [8, 16, 12, 18, 10];
 
 export default function RecordingCard({
+  patientId,
+  patientName,
+  role = 'doctor',
   onTranscribeComplete,
-  onDemoTrigger,
   loading,
   setLoading,
-  patientId = 'PAT-84920',
-  patientName = 'Mrs. Anita Sharma',
   draftTranscript = '',
 }) {
   const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [liveTranscript, setLiveTranscript] = useState('');
+  const [transcript, setTranscript] = useState(draftTranscript || '');
   const [interimText, setInterimText] = useState('');
-  const [sttMode, setSttMode] = useState('Ready');
+  const [statusLabel, setStatusLabel] = useState('Ready');
   const [errorMsg, setErrorMsg] = useState(null);
 
   const mediaRecorderRef = useRef(null);
@@ -26,6 +28,17 @@ export default function RecordingCard({
   const timerIntervalRef = useRef(null);
   const recognitionRef = useRef(null);
   const liveTranscriptRef = useRef('');
+  const preRecordingTranscriptRef = useRef('');
+
+  useEffect(() => {
+    setTranscript(draftTranscript || '');
+    setInterimText('');
+    liveTranscriptRef.current = '';
+    preRecordingTranscriptRef.current = '';
+    setErrorMsg(null);
+    setStatusLabel('Ready');
+    setRecordingSeconds(0);
+  }, [patientId, draftTranscript]);
 
   useEffect(() => {
     return () => {
@@ -37,8 +50,19 @@ export default function RecordingCard({
           // ignore
         }
       }
+      if (mediaRecorderRef.current?.stream) {
+        mediaRecorderRef.current.stream.getTracks().forEach((track) => track.stop());
+      }
     };
   }, []);
+
+  if (!patientId) {
+    return (
+      <div className="card-elevated p-4 text-center text-xs text-[#5C5E68]">
+        Select a patient before starting a consultation recording.
+      </div>
+    );
+  }
 
   const formatTime = (secs) => {
     const mins = String(Math.floor(secs / 60)).padStart(2, '0');
@@ -50,10 +74,7 @@ export default function RecordingCard({
     const SpeechRecognition =
       typeof window !== 'undefined' &&
       (window.SpeechRecognition || window.webkitSpeechRecognition);
-    if (!SpeechRecognition) {
-      setSttMode('Recording (Backend STT)');
-      return;
-    }
+    if (!SpeechRecognition) return;
 
     try {
       const recognition = new SpeechRecognition();
@@ -74,19 +95,19 @@ export default function RecordingCard({
         }
         if (finalAdded) {
           liveTranscriptRef.current = (liveTranscriptRef.current + ' ' + finalAdded).trim();
-          setLiveTranscript(liveTranscriptRef.current);
+          const prefix = preRecordingTranscriptRef.current.trim();
+          setTranscript(
+            prefix ? `${prefix}\n${liveTranscriptRef.current}` : liveTranscriptRef.current
+          );
         }
         setInterimText(currentInterim.trim());
       };
 
-      recognition.onerror = (event) => {
-        if (event.error !== 'no-speech' && event.error !== 'aborted') {
-          setSttMode(`Live mic notice: ${event.error}`);
-        }
+      recognition.onerror = () => {
+        // Backend Whisper STT will still transcribe the audio on stop
       };
 
       recognition.onend = () => {
-        // Keep restarting while user is still recording
         if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
           try {
             recognition.start();
@@ -98,9 +119,8 @@ export default function RecordingCard({
 
       recognitionRef.current = recognition;
       recognition.start();
-      setSttMode('Live Captions · en-IN');
     } catch {
-      setSttMode('Recording (Backend STT)');
+      // ignore
     }
   };
 
@@ -117,10 +137,63 @@ export default function RecordingCard({
     setInterimText('');
   };
 
+  const transcribeAudioToEditableText = async (
+    audioBlob,
+    filename = 'consultation_recording.webm',
+    { fromRecording = false } = {}
+  ) => {
+    setIsTranscribing(true);
+    setErrorMsg(null);
+    setStatusLabel('Transcribing...');
+
+    const formData = new FormData();
+    formData.append('file', audioBlob, filename);
+    formData.append('patient_id', patientId);
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/consultation/stt`, {
+        method: 'POST',
+        headers: getAuthHeaders(role),
+        body: formData,
+      });
+
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.detail || `Transcription failed (${response.status})`);
+      }
+
+      const data = await response.json();
+      const text = (data.raw_transcript || '').trim();
+      if (text) {
+        if (fromRecording) {
+          // Always replace live browser captions from this recording with the authoritative Whisper text
+          const prefix = preRecordingTranscriptRef.current.trim();
+          setTranscript(prefix ? `${prefix}\n${text}` : text);
+        } else {
+          // Uploaded audio file: append to existing notes if present
+          setTranscript((prev) => {
+            const existing = prev.trim();
+            return existing ? `${existing}\n${text}` : text;
+          });
+        }
+        setStatusLabel('Review & Edit');
+      }
+    } catch (err) {
+      if (fromRecording && liveTranscriptRef.current.trim()) {
+        setStatusLabel('Review & Edit');
+      } else {
+        setErrorMsg(err.message || 'Audio transcription failed.');
+        setStatusLabel('No Speech');
+      }
+    } finally {
+      setIsTranscribing(false);
+    }
+  };
+
   const startRecording = async () => {
     setErrorMsg(null);
+    preRecordingTranscriptRef.current = transcript.trim();
     liveTranscriptRef.current = '';
-    setLiveTranscript('');
     setInterimText('');
 
     try {
@@ -137,18 +210,21 @@ export default function RecordingCard({
         mimeType = 'audio/ogg';
       }
 
-      mediaRecorderRef.current = new MediaRecorder(stream, { mimeType });
+      const recorder = new MediaRecorder(stream, { mimeType });
+      mediaRecorderRef.current = recorder;
       audioChunksRef.current = [];
 
-      mediaRecorderRef.current.ondataavailable = (event) => {
+      recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) {
           audioChunksRef.current.push(event.data);
         }
       };
 
-      mediaRecorderRef.current.onstop = async () => {
+      recorder.onstop = async () => {
         stopLiveSpeechRecognition();
-        const actualMime = mediaRecorderRef.current?.mimeType || mimeType;
+        stream.getTracks().forEach((track) => track.stop());
+
+        const actualMime = recorder.mimeType || mimeType;
         const ext = actualMime.includes('mp4')
           ? 'm4a'
           : actualMime.includes('ogg')
@@ -157,12 +233,21 @@ export default function RecordingCard({
           ? 'wav'
           : 'webm';
         const audioBlob = new Blob(audioChunksRef.current, { type: actualMime });
-        await handleUploadAudio(audioBlob, `consultation_recording.${ext}`);
+        if (audioBlob.size === 0) {
+          setErrorMsg('No audio was captured. Check that your microphone is unmuted.');
+          setStatusLabel('No Audio');
+          return;
+        }
+        // Only transcribe to text — let clinician review & edit before generating draft
+        await transcribeAudioToEditableText(audioBlob, `consultation_recording.${ext}`, {
+          fromRecording: true,
+        });
       };
 
-      mediaRecorderRef.current.start(250);
+      recorder.start(250);
       setIsRecording(true);
       setRecordingSeconds(0);
+      setStatusLabel('Recording');
       startLiveSpeechRecognition();
 
       timerIntervalRef.current = setInterval(() => {
@@ -170,9 +255,9 @@ export default function RecordingCard({
       }, 1000);
     } catch (err) {
       setErrorMsg(
-        `Microphone unavailable: ${err.message || 'Permission denied'}. Allow mic access in browser settings or upload an audio file.`
+        `Microphone unavailable: ${err.message || 'Permission denied'}. Allow mic access or upload an audio file.`
       );
-      setSttMode('Mic Blocked');
+      setStatusLabel('Mic Blocked');
     }
   };
 
@@ -181,7 +266,6 @@ export default function RecordingCard({
       setIsRecording(false);
       if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
       mediaRecorderRef.current.stop();
-      mediaRecorderRef.current.stream.getTracks().forEach((track) => track.stop());
     }
   };
 
@@ -190,205 +274,180 @@ export default function RecordingCard({
     else startRecording();
   };
 
-  const analyzeTextTranscript = async (text) => {
-    const clean = (text || '').trim();
+  const handleFileUploadChange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    await transcribeAudioToEditableText(file, file.name);
+    e.target.value = '';
+  };
+
+  const handleGenerateDraft = async () => {
+    const clean = transcript.trim();
     if (!clean) {
-      setErrorMsg('No transcript text captured yet. Speak clearly into your mic or paste notes.');
+      setErrorMsg('Record audio, upload a file, or type clinical notes before generating a draft.');
       return;
     }
     setLoading(true);
     setErrorMsg(null);
+    setStatusLabel('Analyzing...');
     try {
       const data = await apiRequest('/api/consultation/analyze', {
         method: 'POST',
-        role: 'doctor',
+        role,
         body: { transcript_text: clean, patient_id: patientId },
       });
-      onTranscribeComplete(data);
-      setSttMode('Draft Generated');
+      if (data.patient_id && data.patient_id !== patientId) {
+        throw new Error('Backend returned a draft for a different patient.');
+      }
+      onTranscribeComplete?.(data);
+      setStatusLabel('Draft Ready');
     } catch (err) {
-      setErrorMsg(`Failed to analyze transcript: ${err.message}`);
+      setErrorMsg(`Failed to generate draft: ${err.message}`);
+      setStatusLabel('Review & Edit');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleUploadAudio = async (audioBlob, filename = 'consultation_recording.webm') => {
-    setLoading(true);
-    setErrorMsg(null);
-    setSttMode('Transcribing audio...');
-
-    const formData = new FormData();
-    formData.append('file', audioBlob, filename);
-    if (patientId) formData.append('patient_id', patientId);
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/consultation/transcribe`, {
-        method: 'POST',
-        headers: { 'X-User-Role': 'doctor', 'X-User-Id': 'demo_doctor' },
-        body: formData,
-      });
-
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.detail || `Backend STT error (${response.status})`);
-      }
-
-      const data = await response.json();
-      setLiveTranscript(data.raw_transcript || liveTranscriptRef.current);
-      onTranscribeComplete(data);
-      setSttMode('Transcribed · Draft Ready');
-    } catch (err) {
-      // If browser Web Speech API captured real live text, analyze THAT instead of failing or faking demo data
-      if (liveTranscriptRef.current.trim()) {
-        setSttMode('Using Live Browser Transcript');
-        await analyzeTextTranscript(liveTranscriptRef.current);
-      } else {
-        setErrorMsg(
-          `${err.message}. Tip: Chrome/Edge live captions work with no API key, or add a free GROQ_API_KEY in backend/.env.`
-        );
-        setSttMode('Transcription Failed');
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleFileUploadChange = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    await handleUploadAudio(file, file.name);
-  };
-
-  const displayTranscript = (
-    liveTranscript +
-    (interimText ? ` ${interimText}` : '') ||
-    draftTranscript ||
-    ''
-  ).trim();
-
-  const transcriptLines = displayTranscript ? displayTranscript.split('\n').filter(Boolean) : [];
+  const busy = loading || isTranscribing;
 
   return (
-    <section className="space-y-4">
-      {/* Dark Ink Hero Session Card */}
-      <div className="bg-[#191B23] text-white rounded-[26px] p-5 shadow-[0_10px_28px_rgba(25,27,35,0.2)] space-y-5">
-        <div className="flex items-start justify-between">
-          <div>
-            <p className="text-[12px] text-[#A0A4B8]">Active Patient Session</p>
-            <div className="text-[34px] font-extrabold tracking-tight font-mono leading-tight mt-0.5">
-              {formatTime(recordingSeconds)}
-            </div>
-          </div>
+    <section className="space-y-3">
+      {/* Slim Single-Row Recorder Bar */}
+      <div className="bg-[#191B23] text-white rounded-2xl px-4 py-3 shadow-[0_6px_18px_rgba(25,27,35,0.16)] flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <button
+            type="button"
             onClick={toggleRecording}
-            disabled={loading}
+            disabled={busy}
             aria-label={isRecording ? 'Stop Recording' : 'Start Recording'}
-            className={`w-13 h-13 rounded-full flex items-center justify-center transition-all shadow-lg active:scale-95 ${
+            className={`w-10 h-10 rounded-full flex items-center justify-center transition-all active:scale-95 shrink-0 ${
               isRecording
                 ? 'bg-[#DC2626] hover:bg-[#B91C1C]'
-                : loading
+                : busy
                 ? 'bg-[#32343D] cursor-not-allowed'
                 : 'bg-[#2563EB] hover:bg-[#004AC6]'
             }`}
           >
-            <span className="material-symbols-outlined text-[24px] text-white">
-              {isRecording ? 'stop' : loading ? 'hourglass_empty' : 'mic'}
-            </span>
+            {isRecording ? (
+              <Square className="w-4 h-4 text-white fill-white" />
+            ) : busy ? (
+              <Loader2 className="w-4 h-4 text-white animate-spin" />
+            ) : (
+              <Mic className="w-5 h-5 text-white" />
+            )}
           </button>
+
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-[16px] font-bold font-mono tracking-tight leading-none">
+                {formatTime(recordingSeconds)}
+              </span>
+              {isRecording && (
+                <div className="flex items-center gap-0.5 h-4">
+                  {MINI_BARS.map((h, i) => (
+                    <span
+                      key={i}
+                      style={{ height: `${h}px` }}
+                      className="w-1 rounded-full bg-[#60A5FA] waveform-pill"
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+            <p className="text-[11px] text-[#A0A4B8] truncate mt-0.5">
+              {statusLabel} · {patientName}
+            </p>
+          </div>
         </div>
 
-        {/* Pill Waveform Bars */}
-        <div className="flex items-center justify-between gap-1.5 h-12 px-0.5">
-          {WAVEFORM_HEIGHTS.map((h, i) => (
-            <div
-              key={i}
-              style={{ height: `${h}px` }}
-              className={`flex-1 rounded-full transition-all waveform-pill ${
-                !isRecording ? 'waveform-paused' : ''
-              } ${i >= WAVEFORM_HEIGHTS.length - 2 ? 'bg-[#32343D]' : 'bg-[#2563EB]'}`}
-            />
-          ))}
-        </div>
-
-        <p className="text-[11px] text-[#A0A4B8] leading-snug">
-          Audio is transcribed via live browser captions (free, no key) and/or free backend STT (Groq Whisper / SpeechRecognition).
-        </p>
-
-        <div className="flex items-center justify-between gap-2">
-          <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#B4C5FF] hover:text-white cursor-pointer">
-            <span className="material-symbols-outlined text-[15px]">upload_file</span>
-            <span>Upload Audio File</span>
-            <input
-              type="file"
-              accept="audio/*"
-              className="hidden"
-              onChange={handleFileUploadChange}
-              disabled={loading}
-            />
-          </label>
-          <span className="text-[10px] font-mono text-[#A0A4B8]">{sttMode}</span>
-        </div>
+        <label
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-[#E8F1FF] shrink-0 transition-colors ${
+            busy || isRecording ? 'opacity-40 pointer-events-none' : 'cursor-pointer'
+          }`}
+        >
+          <FileUp className="w-3.5 h-3.5" />
+          <span>Audio</span>
+          <input
+            type="file"
+            accept="audio/*"
+            className="hidden"
+            onChange={handleFileUploadChange}
+            disabled={busy || isRecording}
+          />
+        </label>
       </div>
 
       {errorMsg && (
-        <div className="px-4 py-3 rounded-2xl bg-[#FFDAD6] text-[#93000A] text-xs leading-snug">
+        <div className="px-3.5 py-2.5 rounded-2xl bg-[#FFDAD6] text-[#93000A] text-xs leading-snug">
           {errorMsg}
         </div>
       )}
 
-      {/* Live Transcript Card */}
-      <div className="card-elevated p-5 space-y-3">
-        <div className="flex items-center justify-between pb-2.5 divider-dashed">
-          <h3 className="text-[15px] font-bold text-[#191B23]">Live Transcript</h3>
-          <span className="text-[11px] font-mono text-[#5C5E68]">
-            {isRecording ? 'Listening...' : 'en-IN · STT'}
-          </span>
-        </div>
-
-        <div className="space-y-3 text-[13px] leading-relaxed min-h-[72px]">
-          {transcriptLines.length === 0 ? (
-            <p className="text-[12px] text-[#5C5E68] py-2">
-              Tap the microphone button above to record a live consultation for <strong>{patientName}</strong>.
-              Words appear here live in Chrome/Edge while you speak, or upload an audio file.
+      {/* Editable Transcript Review Card */}
+      <div className="card-elevated p-4 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-[14px] font-bold text-[#191B23]">Transcript</h3>
+            <p className="text-[11px] text-[#5C5E68]">
+              Review &amp; fix any typos or translations before generating the draft.
             </p>
-          ) : (
-            transcriptLines.map((line, idx) => {
-              const colonIdx = line.indexOf(':');
-              const speaker = colonIdx > 0 ? line.slice(0, colonIdx).trim() : null;
-              const body = colonIdx > 0 ? line.slice(colonIdx + 1).trim() : line;
-              const isDoc = speaker && /dr\.|doctor/i.test(speaker);
-              return (
-                <div key={idx}>
-                  {speaker && (
-                    <p className={`text-[12px] font-bold ${isDoc ? 'text-[#004AC6]' : 'text-[#5C5E68]'}`}>
-                      {speaker}
-                    </p>
-                  )}
-                  <p className="text-[#191B23]">{body}</p>
-                </div>
-              );
-            })
+          </div>
+          {transcript.trim() && !isRecording && (
+            <button
+              type="button"
+              onClick={() => {
+                setTranscript('');
+                liveTranscriptRef.current = '';
+                setStatusLabel('Ready');
+                setErrorMsg(null);
+              }}
+              disabled={busy}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5C5E68] hover:text-[#191B23] shrink-0"
+              title="Clear transcript"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Clear</span>
+            </button>
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 pt-2">
+        <textarea
+          value={interimText ? `${transcript}${transcript ? ' ' : ''}${interimText}` : transcript}
+          onChange={(e) => {
+            setInterimText('');
+            setTranscript(e.target.value);
+          }}
+          readOnly={isRecording || isTranscribing}
+          rows={4}
+          placeholder={
+            isRecording
+              ? 'Listening... speak clearly into your microphone.'
+              : isTranscribing
+              ? 'Transcribing audio...'
+              : `Tap the mic to record for ${patientName} (${patientId}), upload audio, or type notes directly...`
+          }
+          className="w-full rounded-2xl bg-[#F5F6FA] border border-[#E2E4EF] px-3.5 py-2.5 text-[13px] text-[#191B23] placeholder:text-[#8E92A0] leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30 focus:bg-white resize-y"
+        />
+
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <span className="text-[11px] text-[#5C5E68]">
+            {transcript.trim()
+              ? `${transcript.trim().split(/\s+/).length} words`
+              : 'Waiting for input'}
+          </span>
           <button
-            onClick={onDemoTrigger}
-            disabled={loading}
-            className="text-[11px] font-semibold text-[#5C5E68] hover:text-[#191B23]"
+            type="button"
+            onClick={handleGenerateDraft}
+            disabled={busy || isRecording || !transcript.trim()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2563EB] hover:bg-[#004AC6] disabled:opacity-40 text-white text-[12px] font-semibold shadow-[0_4px_14px_rgba(37,99,235,0.28)] transition-all"
           >
-            Test Sample Note
-          </button>
-          <button
-            onClick={() =>
-              displayTranscript ? analyzeTextTranscript(displayTranscript) : onDemoTrigger?.()
-            }
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2563EB] hover:bg-[#004AC6] disabled:opacity-50 text-white text-[12px] font-semibold shadow-[0_6px_16px_rgba(37,99,235,0.28)] transition-all"
-          >
-            <span className="material-symbols-outlined text-[16px]">auto_awesome</span>
-            <span>{loading ? 'Generating...' : 'Generate Draft'}</span>
+            {loading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            <span>{loading ? 'Generating Draft...' : 'Generate Draft'}</span>
           </button>
         </div>
       </div>

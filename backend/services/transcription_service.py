@@ -107,6 +107,36 @@ class TranscriptionService:
 
         return audio_bytes
 
+    # Common Whisper hallucinations produced on silent or muted audio clips
+    _SILENCE_HALLUCINATIONS = {
+        "",
+        ".",
+        "..",
+        "...",
+        "you",
+        "you.",
+        "thank you",
+        "thank you.",
+        "thanks.",
+        "thanks for watching",
+        "thanks for watching.",
+        "thank you for watching",
+        "thank you for watching.",
+        "bye",
+        "bye.",
+        "subtitle by",
+        "subtitles by",
+    }
+
+    @classmethod
+    def _is_meaningful_transcript(cls, text: str) -> bool:
+        cleaned = " ".join((text or "").strip().lower().split())
+        if not cleaned or cleaned in cls._SILENCE_HALLUCINATIONS:
+            return False
+        # Require at least one alphanumeric word of length >= 2
+        alnum_chars = [c for c in cleaned if c.isalnum()]
+        return len(alnum_chars) >= 2
+
     def _estimate_wav_duration(self, audio_bytes: bytes) -> float:
         """Estimate audio duration in seconds for WAV format."""
         try:
@@ -146,9 +176,10 @@ class TranscriptionService:
                             response_format="text"
                         )
                     transcript_text = str(transcription).strip()
-                    if transcript_text:
+                    if self._is_meaningful_transcript(transcript_text):
                         logger.info(f"Successfully transcribed audio using Groq Whisper ({len(transcript_text)} chars)")
                         return transcript_text, duration_seconds
+                    logger.warning(f"Groq Whisper returned silence/hallucination text ({transcript_text!r}); discarding.")
                 finally:
                     if os.path.exists(tmp_path):
                         os.remove(tmp_path)

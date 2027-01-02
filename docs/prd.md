@@ -219,6 +219,12 @@ Supported integration channels:
 
 Exact triggers and notification rules depend on implementation.
 
+### F11. WhatsApp Integration (Click-to-Chat Share & Inbound Cloud API Assistant)
+- **Doctor → Patient Sharing (`wa.me` Click-to-Chat):** Zero-cost 1-click sharing of approved consultation patient summaries, lab report summaries, and onboarding invite codes (`LINK <INVITE_CODE>`) directly to the patient's WhatsApp number. Unapproved drafts are never shareable.
+- **Patient → PatientOS Inbound Bot (Meta WhatsApp Cloud API):**
+  - Strictly patient-scoped: resolves sender phone number to a single `patient_id` or binds via `LINK <INVITE_CODE>`.
+  - Allows patients to ask grounded natural-language health history questions and upload lab report photos/PDFs directly in WhatsApp (saved as `patient-uploaded` reports with normalized metrics), replying within Meta's free 24-hour customer-service window.
+
 ## 6. Core User Workflows
 
 ### 6.1 Consultation

@@ -11,15 +11,16 @@ The following PRD capabilities are now implemented in the repository with a loca
 | Feature | Status | Key Files Implemented |
 |---|---|---|
 | **F1. Patient Management & Linking** | Implemented (Core) | `backend/routers/patients.py`, `backend/utils/auth.py`, `frontend/components/PatientsView.jsx`, `frontend/app/patients/page.js`, `frontend/app/patients/[patientId]/page.js` |
-| **F2. AI Consultation Pipeline (Patient-Scoped)** | Implemented (Core) | `backend/routers/consultation.py` (draft save + `POST /api/consultation/{id}/approve`), `backend/services/consultation_analysis_service.py` (dual-view `patient_summary`), `frontend/components/RecordingCard.jsx`, `frontend/components/StructuredDraft.jsx` |
+| **F2. AI Consultation Pipeline (Patient-Scoped)** | Implemented (Core) | `backend/routers/consultation.py` (`POST /api/consultation/stt` transcript-only, `POST /api/consultation/analyze` draft save, `POST /api/consultation/{id}/approve`), `backend/services/transcription_service.py` (silence-hallucination guard), `backend/services/consultation_analysis_service.py`, `frontend/components/RecordingCard.jsx` (slim recorder + editable transcript review), `frontend/components/StructuredDraft.jsx` |
 | **F3. Medical Report Processing (Patient-Scoped)** | Implemented (Core) | `backend/routers/reports.py` (`/upload`, `/process-text`, `PATCH /{id}/metrics` doctor correction), `backend/services/report_extraction_service.py`, `frontend/components/OcrModule.jsx` |
 | **F4. Longitudinal Patient History** | Implemented (Core) | `GET /api/patients/{patient_id}/history` in `backend/routers/patients.py`, `frontend/components/PatientHistoryView.jsx` |
 | **F5. Health Metrics & Trend Analysis** | Implemented (Core) | `backend/services/metric_normalizer.py`, `backend/services/analytics_service.py`, `backend/routers/analytics.py`, `frontend/components/AnalyticsView.jsx` |
-| **F6. AI Patient Assistant (User- & Patient-Scoped)** | Implemented (Core) | `backend/services/assistant_service.py`, `backend/routers/assistant.py`, `frontend/components/AssistantChat.jsx` |
-| **F7. Dual Information Views** | Implemented (Core) | Persisted `clinical_notes`/`clinical_summary` + `patient_summary` across consultations & reports, Doctor/Patient view toggles in UI |
+| **F6. AI Patient Assistant (User- & Patient-Scoped)** | Implemented (Core) | `backend/services/assistant_service.py` (full patient context + Groq Llama/Qwen fallback), `backend/routers/assistant.py`, `frontend/components/AssistantChat.jsx` (mounted on `/patients/[patientId]/assistant`) |
+| **F7. Dual Information Views** | Backend Persisted / Doctor UI Active | Backend persists `clinical_notes`/`clinical_summary` + `patient_summary` across consultations & reports; Doctor and Patient interfaces are separated at entry (currently building Doctor workspace; separate Patient Portal planned with LF-1) |
 | **F8. Attention Flags** | Implemented (Core) | Deterministic range & delta evaluation in `metric_normalizer.py` and `analytics_service.py` with explicit non-diagnostic disclaimers |
 | **F9. User Preferences** | Implemented (Core) | `backend/routers/preferences.py`, `frontend/components/SettingsView.jsx` |
 | **F10. Notifications** | Implemented (In-App Core) | `backend/routers/notifications.py`, `create_notification()` triggers on consultation approval & flagged reports, `frontend/components/SettingsView.jsx` |
+| **F11. WhatsApp Share & Cloud API Bot** | Implemented (Core + Simulator) | `backend/routers/whatsapp.py` (`/webhook`, `/status`, `/simulate`, `/{patient_id}/share-link`), `backend/services/whatsapp_service.py`, `frontend/lib/whatsapp.js`, `ActionButtons.jsx`, `PatientHistoryView.jsx`, `SettingsView.jsx` |
 
 ---
 

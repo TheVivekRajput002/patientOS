@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { CloudUpload, Pencil, ChevronDown, ChevronUp } from 'lucide-react';
 import { API_BASE_URL, apiRequest, getAuthHeaders } from '@/lib/api';
 
-export default function OcrModule({ patientId = 'PAT-84920', patientName = 'Mrs. Anita Sharma', role = 'doctor' }) {
+export default function OcrModule({ patientId, patientName, role = 'doctor' }) {
   const [file, setFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
   const [manualText, setManualText] = useState('');
@@ -15,21 +16,32 @@ export default function OcrModule({ patientId = 'PAT-84920', patientName = 'Mrs.
   const [error, setError] = useState(null);
   const [editingIdx, setEditingIdx] = useState(null);
   const [editValue, setEditValue] = useState('');
+  const [showRawOcr, setShowRawOcr] = useState(false);
 
   useEffect(() => {
+    setFile(null);
+    setPreviewUrl(null);
+    setManualText('');
+    setSavedReport(null);
+    setPatientReports([]);
+    setError(null);
+    setEditingIdx(null);
+    setEditValue('');
+
     if (!patientId) return;
     let active = true;
     const loadReports = async () => {
       try {
-        const res = await apiRequest(`/api/reports/${patientId}`, { role });
+        const res = await apiRequest(`/api/reports/${encodeURIComponent(patientId)}`, { role });
         if (active) {
-          const list = res.reports || [];
+          const list = (res.reports || []).filter((r) => !r.patient_id || r.patient_id === patientId);
           setPatientReports(list);
-          if (list.length > 0 && !savedReport) {
+          if (list.length > 0) {
             const first = list[0];
             setSavedReport({
               ...first,
               metrics: first.structured_data?.metrics || [],
+              findings: first.structured_data?.findings || [],
             });
           }
         }
@@ -136,11 +148,12 @@ export default function OcrModule({ patientId = 'PAT-84920', patientName = 'Mrs.
   const displayReport = savedReport;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
+      <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-28">
       {/* Dashed Upload Card (matches report_upload_ocr_mobile) */}
       <div className="bg-white rounded-[26px] border-2 border-dashed border-[#D3D6E4] p-7 text-center space-y-3">
         <div className="w-14 h-14 mx-auto rounded-full bg-[#E8F1FF] text-[#004AC6] flex items-center justify-center">
-          <span className="material-symbols-outlined text-[28px]">cloud_upload</span>
+          <CloudUpload className="w-7 h-7" />
         </div>
 
         <div>
@@ -219,8 +232,10 @@ export default function OcrModule({ patientId = 'PAT-84920', patientName = 'Mrs.
       {error && (
         <div className="p-3.5 rounded-2xl bg-[#FFDAD6] text-[#93000A] text-xs">{error}</div>
       )}
+      </div>
 
       {/* Live Saved Report Card */}
+      <div className="lg:col-span-7">
       {displayReport ? (
         <div className="card-elevated p-5 space-y-3">
           <div className="flex items-start justify-between pb-3 divider-dashed">
@@ -234,6 +249,45 @@ export default function OcrModule({ patientId = 'PAT-84920', patientName = 'Mrs.
               Saved
             </span>
           </div>
+
+          {displayReport.clinical_summary && (
+            <p className="text-[12px] text-[#191B23] leading-relaxed bg-[#F5F6FA] rounded-2xl px-3.5 py-2.5">
+              {displayReport.clinical_summary}
+            </p>
+          )}
+
+          {/* Qualitative / Titre Findings (e.g. Widal, Serology, Positive/Negative) */}
+          {((displayReport.findings || displayReport.structured_data?.findings || []).length > 0) && (
+            <div className="space-y-2">
+              {(displayReport.findings || displayReport.structured_data?.findings || []).map((f, idx) => {
+                const isFlagged = ['positive', 'abnormal', 'high', 'low'].includes(
+                  (f.status || '').toLowerCase()
+                );
+                return (
+                  <div
+                    key={idx}
+                    className="bg-[#F3F3FE] rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-bold text-[#191B23] truncate">{f.test_name}</p>
+                      {f.reference && (
+                        <p className="text-[10px] text-[#5C5E68] truncate">Ref: {f.reference}</p>
+                      )}
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${
+                        isFlagged
+                          ? 'bg-[#FEF6D8] text-[#6E4B00]'
+                          : 'bg-[#E6F7EE] text-[#0E5A36]'
+                      }`}
+                    >
+                      {f.result}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           <div className="space-y-2.5">
             {(displayReport.metrics || []).map((m, idx) => (
@@ -284,7 +338,7 @@ export default function OcrModule({ patientId = 'PAT-84920', patientName = 'Mrs.
                           className="text-[#5C5E68] hover:text-[#004AC6]"
                           title="Edit extracted value"
                         >
-                          <span className="material-symbols-outlined text-[17px]">edit</span>
+                          <Pencil className="w-4 h-4" />
                         </button>
                       )}
                     </>
@@ -294,12 +348,36 @@ export default function OcrModule({ patientId = 'PAT-84920', patientName = 'Mrs.
             ))}
           </div>
 
+          {displayReport.raw_ocr_text && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setShowRawOcr((v) => !v)}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5C5E68] hover:text-[#191B23]"
+              >
+                {showRawOcr ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                <span>{showRawOcr ? 'Hide Raw OCR Text' : 'View Raw OCR Text'}</span>
+              </button>
+              {showRawOcr && (
+                <pre className="mt-2 p-3 rounded-xl bg-[#F5F6FA] text-[11px] font-mono text-[#191B23] whitespace-pre-wrap max-h-48 overflow-y-auto">
+                  {displayReport.raw_ocr_text}
+                </pre>
+              )}
+            </div>
+          )}
+
           {patientReports.length > 1 && (
             <div className="pt-2 border-t border-dashed border-[#E2E4EF] flex flex-wrap gap-1.5">
               {patientReports.map((r) => (
                 <button
                   key={r.id}
-                  onClick={() => setSavedReport({ ...r, metrics: r.structured_data?.metrics || [] })}
+                  onClick={() =>
+                    setSavedReport({
+                      ...r,
+                      metrics: r.structured_data?.metrics || [],
+                      findings: r.structured_data?.findings || [],
+                    })
+                  }
                   className={`px-2.5 py-1 rounded-full text-[10px] font-semibold ${
                     displayReport.id === r.id
                       ? 'bg-[#2563EB] text-white'
@@ -314,9 +392,10 @@ export default function OcrModule({ patientId = 'PAT-84920', patientName = 'Mrs.
         </div>
       ) : (
         <div className="card-elevated p-5 text-center text-xs text-[#5C5E68]">
-          No saved medical reports for {patientId} yet. Upload a report or paste lab text above.
+          No saved medical reports for {patientId} yet. Upload a report or paste lab text.
         </div>
       )}
+      </div>
     </div>
   );
 }

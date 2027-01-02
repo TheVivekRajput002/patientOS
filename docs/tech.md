@@ -78,8 +78,7 @@ PatientOS is an AI-powered healthcare platform consisting of a web frontend, Pyt
 | Speech-to-Text Provider | Consultation transcription |
 | LLM APIs | Structured extraction and AI responses |
 | Vision AI | Multimodal document understanding |
-| LangGraph | AI workflow orchestration |
-| CrewAI | Agent-based orchestration |
+| LangGraph | Stateful AI workflow orchestration |
 
 ### 2.5 External Services
 
@@ -91,6 +90,7 @@ PatientOS is an AI-powered healthcare platform consisting of a web frontend, Pyt
 | Email Provider | Email notifications |
 | Push Notification Provider | Push notifications |
 | SMS Provider | SMS notifications |
+| Meta WhatsApp Cloud API | Free-tier inbound patient Q&A, report OCR upload, and 24h service replies (+ `wa.me` Click-to-Chat sharing) |
 
 Specific providers and versions must be verified against the source code and environment configuration.
 
@@ -122,7 +122,7 @@ PatientOS uses a frontend-backend architecture with external integrations.
 - Speech-to-text converts consultation audio into transcripts.
 - LLMs extract structured information and generate responses.
 - Vision AI processes document context.
-- LangGraph and CrewAI support orchestration where implemented.
+- LangGraph supports stateful, deterministic multi-step workflow orchestration where implemented.
 
 ---
 
@@ -346,6 +346,7 @@ Sensitive configuration must be maintained through environment variables.
 | Speech-to-Text | Provider credentials |
 | Translation | Translation API credentials |
 | Notifications | Email, push, and SMS credentials |
+| WhatsApp Cloud API | `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, optional `WHATSAPP_APP_SECRET` |
 
 ### Environment Variable Rules
 
@@ -375,6 +376,7 @@ External integrations should be isolated from core business logic.
 | Vision AI | Backend | Document understanding |
 | Translation API | Backend | Translation |
 | Notification Services | Backend | Email, push, SMS |
+| Meta WhatsApp Cloud API | Frontend (`wa.me`) / Backend (`/api/whatsapp/webhook`) | Zero-cost doctor summary sharing & inbound patient Q&A / report OCR |
 
 **Integration principles:**
 - Keep credentials in environment variables.

@@ -11,6 +11,7 @@ from services.report_extraction_service import (
     build_report_summaries,
     classify_document,
     extract_metrics_from_text,
+    extract_structured_report,
 )
 from utils.auth import RequestUser, ensure_patient_access, get_current_user
 
@@ -43,10 +44,15 @@ def _persist_report(
     report_date: str,
     storage_url: Optional[str] = None,
 ) -> dict:
-    doc_type = classify_document(raw_text, filename)
-    metrics = extract_metrics_from_text(raw_text)
     uploader_role = "patient-uploaded" if user.role == "patient" else "doctor"
-    summaries = build_report_summaries(doc_type, metrics, report_date, uploader_role)
+    extracted = extract_structured_report(raw_text, filename, report_date, uploader_role)
+    doc_type = extracted["document_type"]
+    metrics = extracted["metrics"]
+    findings = extracted["findings"]
+    summaries = {
+        "clinical_summary": extracted["clinical_summary"],
+        "patient_summary": extracted["patient_summary"],
+    }
 
     report_id = f"rep_{uuid.uuid4().hex[:10]}"
     now = utc_now_iso()
@@ -70,7 +76,7 @@ def _persist_report(
                 storage_url,
                 report_date,
                 raw_text,
-                json.dumps({"metrics": metrics}),
+                json.dumps({"metrics": metrics, "findings": findings}),
                 summaries["clinical_summary"],
                 summaries["patient_summary"],
                 now,
@@ -137,6 +143,7 @@ def _persist_report(
         "storage_url": storage_url,
         "raw_ocr_text": raw_text,
         "metrics": saved_metrics,
+        "findings": findings,
         "clinical_summary": summaries["clinical_summary"],
         "patient_summary": summaries["patient_summary"],
         "created_at": now,

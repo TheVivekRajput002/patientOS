@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import uuid
 from typing import Any, Dict, List, Tuple
 
@@ -85,6 +86,8 @@ def _build_deterministic_answer(
 
     if not patient:
         return "No patient record was found for this request.", []
+
+    patient_id = patient["id"]
 
     if intent == "hemoglobin":
         hb = metrics.get("Hemoglobin")
@@ -204,32 +207,126 @@ def _build_deterministic_answer(
     return "\n".join(summary_lines), references
 
 
-def _maybe_polish_with_llm(question: str, grounded_facts: str, patient_name: str, user_role: str) -> str:
+def _build_llm_context_block(ctx: Dict[str, Any], grounded_facts: str) -> str:
+    """Build a strictly patient-scoped context payload from verified DB records."""
+    patient = ctx["patient"]
+    if not patient:
+        return grounded_facts
+
+    parts = [
+        f"Patient: {patient.get('full_name')} (ID: {patient.get('id')}, Age: {patient.get('age') or 'N/A'}, Gender: {patient.get('gender') or 'N/A'})",
+        f"\nPrimary verified summary:\n{grounded_facts}",
+    ]
+
+    consultations = ctx.get("approved_consultations") or []
+    if consultations:
+        parts.append("\nApproved consultations (most recent first):")
+        for c in consultations[:5]:
+            dt = (c.get("approved_at") or c.get("created_at") or "")[:10]
+            note = (c.get("clinical_notes") or c.get("clinical_summary") or "").strip()
+            try:
+                sdata = json.loads(c.get("structured_json") or "{}")
+            except Exception:
+                sdata = {}
+            diags = [d.get("name") for d in sdata.get("diagnoses", []) if d.get("name")]
+            meds = [
+                f"{m.get('name')} {m.get('dosage') or ''} {m.get('frequency') or ''}".strip()
+                for m in sdata.get("medications", [])
+                if m.get("name")
+            ]
+            syms = [s.get("name") for s in sdata.get("symptoms", []) if s.get("name")]
+            line = f"- [{dt}] {note}"
+            if diags:
+                line += f" | Diagnoses: {', '.join(diags)}"
+            if meds:
+                line += f" | Medications: {', '.join(meds)}"
+            if syms:
+                line += f" | Symptoms: {', '.join(syms)}"
+            parts.append(line)
+
+    metrics = (ctx.get("analytics") or {}).get("metrics") or []
+    if metrics:
+        parts.append("\nNormalized lab metrics:")
+        for m in metrics[:12]:
+            prev = f" (prev: {m['previous_value']}, delta: {m['delta']:+.2f})" if m.get("previous_value") is not None else ""
+            parts.append(
+                f"- {m['normalized_name']}: {m['latest_value']} {m['unit']} on {m['last_measured_at']}{prev} [flag: {m['flag_status']}]"
+            )
+
+    reports = ctx.get("reports") or []
+    if reports:
+        parts.append("\nMedical reports:")
+        for r in reports[:5]:
+            line = f"- [{r.get('report_date')}] {r.get('document_type') or r.get('filename')}: {(r.get('clinical_summary') or '').strip()}"
+            try:
+                rdata = json.loads(r.get("structured_json") or "{}")
+            except Exception:
+                rdata = {}
+            findings = rdata.get("findings") or []
+            if findings:
+                f_str = "; ".join(
+                    f"{f.get('test_name')}: {f.get('result')}"
+                    + (f" ({f.get('status')})" if f.get("status") else "")
+                    for f in findings[:10]
+                )
+                line += f" | Findings: {f_str}"
+            parts.append(line)
+
+    return "\n".join(parts)
+
+
+def _maybe_polish_with_llm(
+    question: str,
+    grounded_facts: str,
+    ctx: Dict[str, Any],
+    patient_name: str,
+    user_role: str,
+) -> str:
     """Optionally use Groq LLM strictly constrained to backend-grounded facts."""
     load_env()
     groq_key = os.getenv("GROQ_API_KEY")
     if not groq_key or not HAS_GROQ:
         return grounded_facts
+
+    context_block = _build_llm_context_block(ctx, grounded_facts)
+    candidate_models = [
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-120b",
+        "qwen/qwen3.8-27b",
+    ]
+    audience = (
+        "a patient (use simple, friendly language)"
+        if user_role == "patient"
+        else "a doctor (concise, structured clinical tone)"
+    )
+    prompt = (
+        f"You are PatientOS AI Assistant answering for {audience}.\n"
+        f"Patient context: {patient_name}.\n"
+        "STRICT RULES:\n"
+        "1. Use ONLY the verified patient records below. Never invent numbers, medications, or diagnoses.\n"
+        "2. If the requested information is not present in the records below, state clearly that it is not recorded for this patient.\n"
+        "3. Keep all numeric values exact.\n"
+        "4. Never present attention flags as confirmed diagnoses.\n\n"
+        f"Verified patient records:\n{context_block}\n\n"
+        f"User question: {question}"
+    )
+
     try:
-        client = groq.Groq(api_key=groq_key)
-        audience = "a patient (use simple, friendly language)" if user_role == "patient" else "a doctor (concise clinical tone)"
-        prompt = (
-            f"You are PatientOS AI Assistant answering for {audience}.\n"
-            f"Patient context: {patient_name}.\n"
-            "STRICT RULES:\n"
-            "1. Use ONLY the verified facts below. Never invent numbers, medications, or diagnoses.\n"
-            "2. Keep all numeric values exact.\n"
-            "3. Never present attention flags as confirmed diagnoses.\n\n"
-            f"Verified facts:\n{grounded_facts}\n\n"
-            f"User question: {question}"
-        )
-        res = client.chat.completions.create(
-            model="qwen/qwen3.8-27b",
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.1,
-        )
-        content = res.choices[0].message.content.strip()
-        return content or grounded_facts
+        client = groq.Groq(api_key=groq_key, timeout=15.0)
+        for model_name in candidate_models:
+            try:
+                res = client.chat.completions.create(
+                    model=model_name,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0.1,
+                )
+                content = (res.choices[0].message.content or "").strip()
+                content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
+                if content:
+                    return content
+            except Exception:
+                continue
+        return grounded_facts
     except Exception:
         return grounded_facts
 
@@ -244,7 +341,7 @@ def ask_patient_assistant(
     ctx = _gather_patient_context(patient_id)
     grounded_facts, references = _build_deterministic_answer(question, intent, ctx, user_role)
     patient_name = ctx["patient"]["full_name"] if ctx["patient"] else patient_id
-    answer = _maybe_polish_with_llm(question, grounded_facts, patient_name, user_role)
+    answer = _maybe_polish_with_llm(question, grounded_facts, ctx, patient_name, user_role)
 
     now = utc_now_iso()
     user_msg_id = f"msg_{uuid.uuid4().hex[:10]}"

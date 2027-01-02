@@ -25,15 +25,15 @@ It provides interfaces for doctors and patients to manage medical information, c
 
 | Technology | Responsibility |
 |---|---|
-| Next.js | Application framework and routing |
-| React | Component-based UI |
+| Next.js (App Router) | Application framework and routing — **installed** |
+| React | Component-based UI — **installed** |
 | JavaScript | Frontend programming language |
-| Tailwind CSS | Styling and responsive layouts |
-| Lucide React | Icons |
-| Recharts | Data visualization |
-| Clerk | Authentication and user identity |
+| Tailwind CSS v4 | Styling and responsive layouts — **installed** |
+| Lucide React (`lucide-react`) | Icons — **installed & in use** (inline SVGs, no icon-font FOUT) |
+| Inline SVG / CSS charts | Data visualization — **in use**; Recharts is **planned, not installed** (`left_features.md` LF-5) |
+| Dev header auth (`X-User-Role`, `X-User-Id` via `lib/api.js`) | Identity — **in use**; Clerk is **planned, not installed** (`left_features.md` LF-1) |
 
-Do not assume additional state-management or UI libraries without checking the codebase.
+`frontend/package.json` currently lists `next`, `react`, `react-dom`, and `lucide-react` (plus Tailwind/ESLint dev deps). Do not assume additional state-management or UI libraries without checking the codebase.
 
 ## 3. Architecture and Scoping
 
@@ -58,9 +58,25 @@ The frontend follows a component-based architecture using Next.js and React, str
 ### 3.2 How Patient Context Is Resolved
 
 - **Doctor / Clinician Users:** Enter patient-scoped modules through a selected patient route (e.g., `/patients/[patientId]/...`). If a dashboard "Quick Upload" or "New Consultation" shortcut is provided, the UI **must** require selecting and confirming the target patient before uploading files, recording audio, or saving records.
-- **Patient Users:** Automatically scoped to their own `patient_id` resolved from their authenticated Clerk identity on the backend. Patients interact only with their own records, uploads (where permitted), analytics, and personal AI assistant chat.
+- **Patient Users:** Automatically scoped to their own `patient_id` resolved from their authenticated identity on the backend (Clerk once LF-1 lands; dev headers today). Patients interact only with their own records, uploads (where permitted), analytics, and personal AI assistant chat.
 
 Keep components reusable and organize functionality by feature.
+
+### 3.3 Patient Context Contract (mandatory)
+
+This contract exists because users could not tell whose data they were viewing or acting on. Every screen and component must obey it.
+
+1. **Single source of truth:** the active patient is the `[patientId]` route param, resolved through `GET /api/patients/{id}`. It is not a mutable global, not a prop default, and never hard-coded. There is **no `DEFAULT_PATIENT`**.
+2. **Explicit scope on every screen.** Each screen is either:
+   - **Account-wide** — shows an "All patients / Account-wide" badge; aggregate numbers (e.g. "Consults", "Awaiting review") are labelled as totals across all of the user's patients; no patient actions are enabled directly.
+   - **Patient-scoped** — shows the **Patient Context Bar** (full name, `patient_id`, age/gender, role of viewer, "Switch patient").
+3. **Patient actions need a patient.** "Record consultation", "Upload report" (including the `+` FAB), "Ask AI" and "Analytics" are only reachable inside `/patients/[patientId]/**`. From account screens they open a patient picker first and then navigate to the patient route.
+4. **Navigation is route-based.** Tabs map to URLs (see `structure.md` §3.4) so refresh, back and shared links preserve the patient. In-memory `activeTab` switching is not allowed for patient modules.
+5. **State is keyed and cleared per patient.** Drafts, upload results, chat messages, selected metric and edit buffers are keyed by `patient_id` (and `consultation_id`/`report_id`) and discarded when the patient changes. A draft whose `patient_id` differs from the route patient must never render.
+6. **No fabricated clinical data.** Sample/demo transcripts or fallback drafts must be clearly labelled "Sample — not saved", must not be POSTed against a real `patient_id`, and must never be shown after an API failure as if they were real results. On failure show an error state.
+7. **No hard-coded identity strings** (patient names, IDs, doctor names) in components, including `SettingsView` profile header and component prop defaults.
+8. **Every request carries its scope in the URL/body** (`patient_id`), and the response's `patient_id` is checked against the route patient before updating UI.
+9. **Draft vs approved** status badges are shown next to every consultation, always together with the patient name.
 
 The actual directory structure and file locations are defined in `structure.md`.
 
@@ -191,17 +207,21 @@ Frontend responsibilities depend on implemented notification interfaces and back
 
 Components should be reusable and grouped by feature.
 
-The following are logical component responsibilities, not confirmed source-code filenames.
+Current files live flat in `frontend/components/` (see `structure.md` §3.1). Logical groups and their scope:
 
-| Component Group | Responsibilities |
-|---|---|
-| Shared | Layout, navigation, header, buttons, dialogs, loaders |
-| Patient | Patient cards, search, details, history timeline |
-| Consultation | Audio recorder, transcript viewer, draft editor, approval controls |
-| Medical Reports | File uploader, progress, extraction viewer, metric display |
-| Analytics | Metric cards, trend charts, comparison, attention flags |
-| AI Assistant | Chat interface, message input, response, references |
-| Authentication | Login, registration, session-related UI |
+| Component Group | Scope | Current files | Responsibilities |
+|---|---|---|---|
+| Shared | Account | `DesktopSidebar.jsx`, `BottomNav.jsx`, `ExtensionErrorGuard.jsx`, `lib/appContext.js` | Root state, responsive navigation (`DesktopSidebar` on `md+`, `BottomNav` on `< md`), error guard |
+| Patient Context Bar | Patient | `PatientContextBar.jsx`, `PatientWorkspaceProvider.jsx` | Fetches active patient by `[patientId]`, renders persistent name/`patient_id`/age/gender/scope badge, sub-nav tabs & Switch control |
+| Patient Picker | Account → Patient | `PatientPickerModal.jsx` | Choose & confirm target patient before consultation/upload shortcuts or switching |
+| Dashboard / Patients | Account | `HomeView.jsx`, `PatientsView.jsx` | Labelled account-wide dashboard (`HomeView`) and single patient directory/create/link (`PatientsView`) |
+| Patient History | Patient | `PatientHistoryView.jsx` | History timeline, Clinical/Patient view |
+| Consultation | Patient | `RecordingCard.jsx`, `StructuredDraft.jsx`, `ActionButtons.jsx` | Audio recorder, transcript viewer, draft editor, approval controls |
+| Medical Reports | Patient | `OcrModule.jsx` | File uploader, progress, extraction viewer, metric display |
+| Analytics | Patient | `AnalyticsView.jsx` | Metric cards, trend charts, comparison, attention flags + link to `/assistant` |
+| AI Assistant | Patient + user | `AssistantChat.jsx` | Single grounded chat interface on `/patients/[patientId]/assistant` with formatted Markdown rendering (`**bold**`, `*italic*`, nested bullets, headings) |
+| Preferences / Notifications | Account | `SettingsView.jsx` | Language, region, channels, alerts, labelled dev role switch |
+| Authentication | Account | — (Clerk planned, LF-1; dev role switch in `SettingsView.jsx`) | Login, registration, session-related UI |
 
 Prefer shared components when the same UI behavior is required in multiple modules.
 
@@ -219,7 +239,12 @@ Manage state according to feature responsibilities.
 | AI Assistant | Active `patient_id`, user-scoped session messages, current question, response status |
 | Preferences | Language and supported settings |
 
-Use the state-management approach already established in the repository. Do not introduce another library without a requirement.
+Use the state-management approach already established in the repository (React `useState`/`useEffect`; no external store). Do not introduce another library without a requirement.
+
+**Ownership rules (Verified):**
+- The active patient comes from the route (`[patientId]`) and is resolved via `GET /api/patients/{id}` in `PatientWorkspaceProvider.jsx`; components do not keep their own copy or hard-coded defaults.
+- Account state (dev role, app toasts) lives in `lib/appContext.js` (`AppProvider` in `app/layout.js`).
+- Patient-scoped state (draft, approval status, report upload result, chat, selected metric) lives inside the patient workspace, is keyed by `patient_id`, and resets on patient change.
 
 **State principles:**
 - Keep state close to the components that use it.
@@ -243,6 +268,7 @@ The frontend communicates with backend APIs for all authoritative data operation
 | AI Assistant | User + `patient_id` | Submit patient-scoped questions and retrieve grounded responses |
 | Notifications | Account | Retrieve user notification information |
 | Preferences | Account | Retrieve and update user preferences |
+| WhatsApp Cloud API & Share | Account / `patient_id` | Build `wa.me` share links (`lib/whatsapp.js`), check `/api/whatsapp/status`, and test inbound bot via `POST /api/whatsapp/simulate` |
 
 ### Standard Request Lifecycle
 
@@ -334,11 +360,21 @@ AI coding agents and developers must follow these rules:
 
 The frontend UI implements all 6 mobile reference screens from `design-references/`:
 - **Color Tokens (`app/globals.css`)**: `#F5F6FA` background, `#FFFFFF` rounded-3xl elevated cards, `#191B23` ink anchor (floating bottom nav, active buttons, dark session hero card, user chat bubbles), `#2563EB` / `#004AC6` primary blue, `#F3F3FE` / `#EDEDF9` soft tint surfaces, and semantic status pills (`#E6F7EE`/`#0E5A36` Approved/Normalized, `#FEF6D8`/`#6E4B00` Review Flag, `#E8F1FF`/`#003EA8` AI Draft/Recording, `#FFDAD6`/`#93000A` Value Flagged).
-- **Floating Bottom Navigation (`BottomNav.jsx`)**: Dark `#191B23` pill dock with white active icon circle + floating `#2563EB` `+` FAB button opening `Upload Report`.
+- **Responsive App Shell (`globals.css`, `DesktopSidebar.jsx`, `BottomNav.jsx`)**: Mobile (`< 768px`) uses the single-column stack with the floating dark `#191B23` pill `BottomNav` (`md:hidden`). Tablet & Desktop (`md+` / `lg+`) replace the rigid `440px` phone lock with a full-viewport `.app-shell` featuring a sticky left `DesktopSidebar` (brand, Workspace links, Active Patient card + patient sub-links, and **Recent Patients** quick-switch list), a centered `max-w-6xl` workspace container, multi-column patient card grids (`1 → 2 → 3` columns), and 12-column split views on Consultation (Recorder/Transcript sticky left + SOAP/Treatment Plan right), Reports (Upload left + Extracted Report right), Overview (Draft Note left + History right), Analytics, and Settings.
 - **6 Screens Mapped**:
-  1. `patientos_home_mobile` → `HomeView.jsx` (greeting header, search pill, filter chips, Consults/Awaiting metric cards, patient cards).
-  2. `ai_consultation_mobile` → `RecordingCard.jsx` (dark session timer + pill waveform bars + Live Transcript card + `Generate Draft` pill).
-  3. `patient_record_draft_mobile` → `PatientHistoryView.jsx` (`Clinical View` / `Patient View` segmented switcher, AI Draft card, History timeline cards).
-  4. `report_upload_ocr_mobile` → `OcrModule.jsx` (dashed upload card, `Choose File` pill, Normalized metric cards with OCR alias mapping & inline edit).
+  1. `patientos_home_mobile` → `HomeView.jsx` (greeting header, search pill, filter chips, `All Records` proportional composition bar card + `Needs Review` pending drafts/flags card, responsive patient cards grid).
+  2. `ai_consultation_mobile` → `RecordingCard.jsx` (slim single-row dark recorder bar with mic/timer/audio upload + editable Transcript review textarea with clean live-caption→Whisper replacement) + `StructuredDraft.jsx` (unified **SOAP Note** card with 4 clearly separated structured rows — `S · SUBJECTIVE — SYMPTOMS` [complaints + individual symptom duration/severity], `O · OBJECTIVE — PATIENT DETAILS` [name, age, gender, height, weight grid], `A · ASSESSMENT — DIAGNOSES` [diagnoses with confirmed/provisional badge + notes], `P · PLAN SUMMARY — CLINICAL NOTES` — each independently editable inline, plus a separate **Treatment Plan** card with a top-anchored `+ Add Medication` composer, per-item inline edit/delete, and inline Follow-up editor).
+  3. `patient_record_draft_mobile` → `PatientHistoryView.jsx` (Doctor clinical view: full **Patient Information** card with demographics, vitals, blood group, allergies, contact, invite/link status, 1-click WhatsApp Invite share & inline `PATCH /api/patients/{id}` editor, AI Draft card, and chronological History timeline cards with post-approval `wa.me` WhatsApp summary share; Doctor and Patient interfaces are separated at entry).
+  4. `report_upload_ocr_mobile` → `OcrModule.jsx` (dashed upload card, `Choose File` pill, clinical summary, qualitative/titre findings with status badges, normalized numeric metric cards with inline edit, and collapsible Raw OCR Text viewer).
   5. `health_analytics_ai_mobile` → `AnalyticsView.jsx` (metric filter pills, SVG trend line chart with amber flagged dot, embedded Patient AI Assistant card with citation chips).
-  6. `preferences_mobile` → `SettingsView.jsx` (profile header, Language & Region card, blue toggle switches for TTS/Push/Email/SMS, recent alerts).
+  6. `preferences_mobile` → `SettingsView.jsx` (profile header, Language & Region card, blue toggle switches for TTS/Push/Email/SMS, Meta WhatsApp Cloud API live status & interactive Inbound Patient WhatsApp Bot simulator, recent alerts).
+
+---
+
+## 14. Known Gaps vs This Specification
+
+> Gaps G1–G11, G13, and G14 from the 2026-12-30 audit have been resolved in code (route-based patient scoping under `/patients/[patientId]/**`, `PatientContextBar`, `PatientPickerModal`, `PatientWorkspaceProvider`, removal of `DEFAULT_PATIENT` and fabricated demo clinical data, consolidation of `PatientsView` & `AssistantChat`, and backend silence-hallucination filtering).
+
+| # | Remaining Gap | Where | Effect on user | Required fix |
+|---|---|---|---|---|
+| G12 | Doctor and Patient interfaces are separated at entry (currently building the Doctor workspace; in-page role swap & Clinical/Patient view toggle removed). Local dev still uses `X-User-Role: doctor` header until Clerk JWT auth lands | `lib/api.js`, `lib/appContext.js` | Not a real production identity boundary | Add Clerk JWT auth (`left_features.md` LF-1) and build the separate Patient Portal entry interface |

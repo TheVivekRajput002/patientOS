@@ -40,8 +40,7 @@ It handles authentication verification, authorization, business logic, database 
 | PaddleOCR | OCR and text extraction |
 | LLM APIs | AI extraction and responses |
 | Vision AI | Multimodal document understanding |
-| LangGraph | AI workflow orchestration |
-| CrewAI | Agent orchestration integration |
+| LangGraph | Stateful AI workflow orchestration |
 | Clerk | Authentication provider |
 
 Use the actual repository configuration as the source of truth for installed versions and active integrations.
@@ -126,13 +125,13 @@ Patient data is the central reference for consultation, document, analytics, and
 |---|---|
 | Audio Input | Receive recorded or uploaded audio |
 | Storage | Temporarily stage audio and delete after transcription completes |
-| STT | Convert audio into transcript |
-| AI Extraction | Extract structured clinical data plus a simplified patient-friendly summary |
+| STT (`POST /api/consultation/stt`) | Convert audio into raw transcript (rejects silent/hallucinated transcripts such as `"Thank you."` with `422` without saving a draft) so clinicians can review & fix typos/translations before extraction |
+| AI Extraction (`POST /api/consultation/analyze`) | Extract structured clinical data plus a simplified patient-friendly summary from the reviewed transcript |
 | Validation | Validate generated data using Pydantic |
-| Draft | Prepare consultation record |
+| Draft | Prepare consultation record (`status = 'draft'`) |
 | Review | Allow doctor editing and verification |
-| Approval | Confirm doctor approval |
-| Persistence | Store approved clinical record and patient-friendly summary in PostgreSQL |
+| Approval (`POST /api/consultation/{id}/approve`) | Confirm doctor approval |
+| Persistence | Store approved clinical record and patient-friendly summary in database (SQLite locally; PostgreSQL planned) |
 
 ### Business Rules
 
@@ -314,9 +313,9 @@ Abnormality evaluation must use appropriate metric-specific reference criteria w
 2. **Intent Detection:** Identify the information required.
 3. **Data Retrieval:** Retrieve relevant approved consultations, reports, metrics, and medication information strictly for that `patient_id`.
 4. **Calculation:** Perform factual numerical calculations through backend logic.
-5. **Context Construction:** Build a controlled context using retrieved information.
-6. **LLM Processing:** Generate a response using the supplied context.
-7. **Response:** Return an answer with relevant record references where supported.
+5. **Context Construction:** Build a controlled patient-scoped context (`_build_llm_context_block`) combining the patient profile, approved consultations (clinical notes, diagnoses, medications, symptoms), reports, and normalized lab metrics.
+6. **LLM Processing:** Generate a grounded response using Groq (`openai/gpt-oss-20b` → `openai/gpt-oss-120b` → `qwen/qwen3.8-27b` fallback with timeout and `<think>` stripping), falling back cleanly to deterministic backend facts if unavailable.
+7. **Response:** Persist user + assistant messages in `assistant_messages` and return the answer with relevant record references.
 
 ### Example Questions
 - What was the previous hemoglobin level?
@@ -338,23 +337,20 @@ Abnormality evaluation must use appropriate metric-specific reference criteria w
 
 ## 14. AI Workflow Orchestration
 
-The documented technology stack includes:
+The documented technology stack uses **LangGraph** alongside direct FastAPI service pipelines:
 
 **LangGraph**
-- Organize multi-step AI workflows.
-- Coordinate processing stages.
-- Manage workflow execution.
-
-**CrewAI**
-- Support agent-based orchestration where required.
+- Organize stateful, deterministic multi-step AI workflows (e.g., `Intent Detection → Patient-Scoped Retrieval → Backend Math → Grounded Response`, validation retry loops, and human-in-the-loop pause/approval stages).
+- Coordinate processing stages with explicit state schemas.
+- Maintain auditable, predictable workflow execution.
 
 **LLM APIs**
-- Structured extraction.
+- Structured extraction and dual-view summary generation.
 - Medical report understanding.
 - Question processing.
 - Natural-language response generation.
 
-Do not assume every AI task uses an orchestration framework. Follow actual service implementations and existing integrations.
+Do not force every simple AI call into a graph if a direct FastAPI service pipeline suffices. Follow actual service implementations and existing integrations.
 
 ## 15. External Integrations
 
@@ -370,8 +366,19 @@ Do not assume every AI task uses an orchestration framework. Follow actual servi
 | Email Service | Email notifications |
 | Push Service | Push notifications |
 | SMS Service | SMS notifications |
+| Meta WhatsApp Cloud API | Inbound patient Q&A, lab report OCR upload, `LINK <CODE>` binding, and free 24h service-window replies |
 
 The exact providers, endpoints, credentials, and integration configurations must be taken from the implementation and environment configuration.
+
+### 15.1 WhatsApp Cloud API & Click-to-Chat Module (`routers/whatsapp.py`, `services/whatsapp_service.py`)
+
+PatientOS supports two zero-cost WhatsApp workflows without third-party BSP fees:
+1. **`wa.me` Click-to-Chat Sharing (`GET /api/whatsapp/{patient_id}/share-link`):** Builds patient-scoped `https://wa.me/<digits>?text=...` links for onboarding invite codes, approved consultation summaries (`patient_summary`), and verified report summaries. Never shares unapproved consultation drafts.
+2. **Meta WhatsApp Cloud API Webhook (`GET/POST /api/whatsapp/webhook`, `GET /api/whatsapp/status`, `POST /api/whatsapp/simulate`):**
+   - Verifies Meta's `hub.verify_token` challenge handshake (`GET`) and optional `X-Hub-Signature-256` HMAC-SHA256 payload signature (`POST`).
+   - Deduplicates Meta webhook retries via `wamid.*` message tracking.
+   - Resolves incoming sender phone numbers strictly to a single `patient_id` (refusing ambiguous matches) or binds unlinked numbers via `LINK <INVITE_CODE>`.
+   - Routes inbound text questions through `assistant_service.ask_patient_assistant` (`role="patient"`) and inbound lab report images/PDFs through `ocr_service` / `pypdf` + `reports._persist_report` (`uploader_role="patient-uploaded"`), replying inside Meta's free 24-hour customer-service window.
 
 ## 16. Asynchronous Processing
 
